@@ -1,0 +1,29 @@
+# PlatformIO build directories & dependencies
+.pio/
+**/pio/
+**/.pio/
+
+# Compiled firmware & binary artifacts
+*.elf
+*.bin
+*.hex
+*.rar
+
+# Python cache & temporary build files
+__pycache__/
+*.py[cod]
+*$py.class
+*.log
+Manual/raw_manual*.pdf
+
+# Editor / IDE settings
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.DS_Store
+Thumbs.db

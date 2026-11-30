@@ -1,0 +1,12 @@
+[submodule "LilyGoLib"]
+	path = LilyGoLib
+	url = https://github.com/Xinyuan-LilyGO/LilyGoLib.git
+[submodule "LilyGoLib-PlatformIO"]
+	path = LilyGoLib-PlatformIO
+	url = https://github.com/Xinyuan-LilyGO/LilyGoLib-PlatformIO.git
+[submodule "LilyGoLib-ThirdParty"]
+	path = LilyGoLib-ThirdParty
+	url = https://github.com/Xinyuan-LilyGO/LilyGoLib-ThirdParty.git
+[submodule "LilyGo-Documentation"]
+	path = LilyGo-Documentation
+	url = https://github.com/Xinyuan-LilyGO/documentation.git
