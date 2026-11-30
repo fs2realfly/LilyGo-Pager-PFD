@@ -4,6 +4,7 @@
  */
 
 #include "pfd_engine.h"
+#include <esp_heap_caps.h>
 #include <math.h>
 
 PFDEngine g_pfd;
@@ -133,6 +134,19 @@ bool PFDEngine::begin(lv_obj_t *parent) {
     }
 
     memset(m_framebuffer, 0, buf_size);
+
+    // perf-fix2.2: internal-RAM staging buffer for direct pushes
+    if (!m_stage) {
+        m_stage = (uint16_t *)heap_caps_malloc(PFD_SCREEN_WIDTH * PFD_STAGE_ROWS * sizeof(uint16_t),
+                                               MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+        if (!m_stage) {
+            m_stage = (uint16_t *)ps_malloc(PFD_SCREEN_WIDTH * PFD_STAGE_ROWS * sizeof(uint16_t));
+        }
+        if (!m_stage) {
+            Serial.println("[PFD] Error: Failed to allocate staging buffer");
+            return false;
+        }
+    }
 
     // perf-fix2: no LVGL canvas anymore. The framebuffer is pushed to
     // the panel directly by the caller (takeDirtyMask()/bandData()).
@@ -947,28 +961,36 @@ void PFDEngine::bandRect(uint8_t band, uint16_t &y0, uint16_t &y1) const
     }
 }
 
-uint16_t *PFDEngine::bandData(uint8_t band)
+int PFDEngine::bandChunkCount(uint8_t band) const
 {
     uint16_t y0, y1;
     bandRect(band, y0, y1);
-    return m_framebuffer + (size_t)y0 * PFD_SCREEN_WIDTH;
+    int total = y1 - y0 + 1;
+    return (total + PFD_STAGE_ROWS - 1) / PFD_STAGE_ROWS;
 }
 
-void PFDEngine::swapBand(uint8_t band)
+uint16_t *PFDEngine::stageChunk(uint8_t band, int chunk, uint16_t &y, uint16_t &h)
 {
-    // The ST7796 expects RGB565 big-endian on the wire; the framebuffer
-    // holds little-endian uint16 values, so swap bytes in place right
-    // before pushing (same word trick as lv_draw_sw_rgb565_swap).
-    // Safe because every band is fully redrawn before its next push;
-    // text drawn over a previously swapped band is un-swapped by this
-    // same operation.
+    if (!m_stage || !m_framebuffer) return nullptr;
     uint16_t y0, y1;
     bandRect(band, y0, y1);
-    for (uint16_t y = y0; y <= y1; y++) {
-        uint32_t *row = (uint32_t *)(m_framebuffer + (size_t)y * PFD_SCREEN_WIDTH);
+    int total = y1 - y0 + 1;
+    int start = chunk * PFD_STAGE_ROWS;
+    if (start >= total) return nullptr;
+    int rows = total - start;
+    if (rows > PFD_STAGE_ROWS) rows = PFD_STAGE_ROWS;
+    y = y0 + start;
+    h = (uint16_t)rows;
+
+    // One pass over PSRAM: copy rows into internal RAM, applying the
+    // RGB565 byte swap the ST7796 expects on the wire.
+    for (int r = 0; r < rows; r++) {
+        uint32_t *dst = (uint32_t *)(m_stage + (size_t)r * PFD_SCREEN_WIDTH);
+        uint32_t *src = (uint32_t *)(m_framebuffer + (size_t)(y + r) * PFD_SCREEN_WIDTH);
         for (int x = 0; x < PFD_SCREEN_WIDTH / 2; x++) {
-            uint32_t v = row[x];
-            row[x] = ((v & 0x00FF00FFu) << 8) | ((v & 0xFF00FF00u) >> 8);
+            uint32_t v = src[x];
+            dst[x] = ((v & 0x00FF00FFu) << 8) | ((v & 0xFF00FF00u) >> 8);
         }
     }
+    return m_stage;
 }

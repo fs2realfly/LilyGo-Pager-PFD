@@ -81,6 +81,8 @@
 
 // Serial perf summary interval: [PERF] fps / render ms / flush ms.
 #define PFD_PERF_LOG_INTERVAL_MS 5000
+// perf-fix2.2: rows per internal-RAM staging chunk for direct push
+#define PFD_STAGE_ROWS          48
 
 // ==========================================
 // Units & Scaling

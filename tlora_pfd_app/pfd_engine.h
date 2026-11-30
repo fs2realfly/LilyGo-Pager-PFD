@@ -38,8 +38,13 @@ public:
     static constexpr uint8_t BAND_BOT = 2;
     uint8_t  takeDirtyMask();
     void     bandRect(uint8_t band, uint16_t &y0, uint16_t &y1) const;
-    void     swapBand(uint8_t band);   // RGB565 byte swap, in place
-    uint16_t *bandData(uint8_t band);
+    // perf-fix2.2: staged push. The framebuffer itself is never swapped
+    // or pushed directly (PSRAM passes were the hidden cost in fix2/2.1);
+    // each band is copied chunk-wise into an internal-RAM staging buffer
+    // WITH the RGB565 byte swap applied, and the caller pushes the chunk
+    // from fast internal RAM.
+    int       bandChunkCount(uint8_t band) const;
+    uint16_t *stageChunk(uint8_t band, int chunk, uint16_t &y, uint16_t &h);
 
     /**
      * @brief Get pointer to underlying LVGL canvas object
@@ -50,6 +55,7 @@ private:
     lv_obj_t *m_canvas;      // perf-fix2: unused (kept for ABI compat)
     uint16_t *m_framebuffer; // 480 x 222 x 2 bytes (RGB565)
     uint8_t   m_dirty_mask = 0;  // perf-fix2: dirty band bitmask
+    uint16_t *m_stage = nullptr; // perf-fix2.2: internal-RAM staging buffer
     void markDirty(uint8_t band) { m_dirty_mask |= (uint8_t)(1u << band); }
 
     // ---- perf-fix1: display smoothing + frame-skip state ----

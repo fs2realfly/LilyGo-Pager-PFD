@@ -206,15 +206,15 @@ void loop() {
             uint8_t bands = 0;
             for (uint8_t b = 0; b < 3; b++) {
                 if (!(mask & (1u << b))) continue;
-                uint16_t y0, y1;
-                g_pfd.bandRect(b, y0, y1);
-                g_pfd.swapBand(b);
-                instance.pushColors(0, y0, PFD_SCREEN_WIDTH, (uint16_t)(y1 - y0 + 1), g_pfd.bandData(b));
-                g_pfd.swapBand(b); // perf-fix2.1: swap BACK so the framebuffer
-                                   // always stays in normal byte order; without
-                                   // this, pixels not redrawn between pushes
-                                   // toggled colour every other push
-                                   // (yellow <-> purple heading box).
+                // perf-fix2.2: push the band in staged chunks from
+                // internal RAM (framebuffer is never swapped in place,
+                // so the fix2.1 colour-toggle class of bug is gone too).
+                int chunks = g_pfd.bandChunkCount(b);
+                for (int c = 0; c < chunks; c++) {
+                    uint16_t y, h;
+                    uint16_t *px = g_pfd.stageChunk(b, c, y, h);
+                    if (px) instance.pushColors(0, y, PFD_SCREEN_WIDTH, h, px);
+                }
                 bands++;
             }
             uint32_t push_us = micros() - push_t0;
