@@ -28,14 +28,29 @@ public:
      */
     void render(const FlightData &data);
 
+    // perf-fix2: LVGL is bypassed. render() only draws into the PSRAM
+    // framebuffer and marks dirty bands; the caller pushes each dirty
+    // band straight to the panel via LilyGoLoRaPager::pushColors().
+    // Bands are full-width horizontal strips (contiguous in the fb):
+    //   BAND_TOP: status bar   BAND_MID: attitude + tapes   BAND_BOT: compass
+    static constexpr uint8_t BAND_TOP = 0;
+    static constexpr uint8_t BAND_MID = 1;
+    static constexpr uint8_t BAND_BOT = 2;
+    uint8_t  takeDirtyMask();
+    void     bandRect(uint8_t band, uint16_t &y0, uint16_t &y1) const;
+    void     swapBand(uint8_t band);   // RGB565 byte swap, in place
+    uint16_t *bandData(uint8_t band);
+
     /**
      * @brief Get pointer to underlying LVGL canvas object
      */
     lv_obj_t* getCanvas() const { return m_canvas; }
 
 private:
-    lv_obj_t *m_canvas;
+    lv_obj_t *m_canvas;      // perf-fix2: unused (kept for ABI compat)
     uint16_t *m_framebuffer; // 480 x 222 x 2 bytes (RGB565)
+    uint8_t   m_dirty_mask = 0;  // perf-fix2: dirty band bitmask
+    void markDirty(uint8_t band) { m_dirty_mask |= (uint8_t)(1u << band); }
 
     // ---- perf-fix1: display smoothing + frame-skip state ----
     bool     m_smooth_init = false;

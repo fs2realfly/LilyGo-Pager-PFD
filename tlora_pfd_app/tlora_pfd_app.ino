@@ -22,6 +22,10 @@
 #include "pfd_engine.h"
 #include "flight_logger.h"
 #include "flight_web_server.h"
+#include "bus_lock.h"
+
+// perf-fix2.1: shared SPI bus mutex (display + SD), see bus_lock.h
+SemaphoreHandle_t g_bus_mutex = nullptr;
 
 #define SerialGPS Serial1
 
@@ -53,6 +57,7 @@ static void handleControls();
 
 void setup() {
     Serial.begin(115200);
+    g_bus_mutex = xSemaphoreCreateMutex(); // perf-fix2.1, before any SD/display task
     delay(200);
     Serial.println("\n==========================================");
     Serial.println("  LilyGo T-LoRa Pager - Aviation PFD      ");
@@ -97,9 +102,11 @@ void setup() {
     // Set maximum screen brightness for optimal cockpit visibility
     instance.setBrightness(DEVICE_MAX_BRIGHTNESS_LEVEL);
 
-    // 2. Initialize LVGL framework
-    Serial.println("[Init] Initializing LVGL...");
-    beginLvglHelper(instance);
+    // 2. perf-fix2: LVGL is NOT initialized anymore. LV_Helper flushed
+    //    the PSRAM canvas through 1/6-screen internal buffers (~130 ms
+    //    per frame); the engine now pushes framebuffer bands directly.
+    Serial.println("[Init] LVGL bypassed (perf-fix2 direct push)");
+    // beginLvglHelper(instance);
 
     // 3. Initialize PFD Graphics Engine
     Serial.println("[Init] Initializing PFD Engine...");
@@ -187,22 +194,45 @@ void loop() {
         g_pfd.render(g_flight);
     }
 
-    // 9. Process LVGL display flush tasks (perf-fix1: timing measured)
-    static uint32_t perf_calls = 0, perf_us_sum = 0, perf_us_max = 0, perf_last_ms = 0;
-    uint32_t h0 = micros();
-    lv_task_handler();
-    uint32_t h_us = micros() - h0;
-    perf_calls++;
-    perf_us_sum += h_us;
-    if (h_us > perf_us_max) perf_us_max = h_us;
-    if (perf_last_ms == 0) perf_last_ms = now;
-    if (now - perf_last_ms >= 5000 && perf_calls > 0) {
-        Serial.printf("[PERF] lv_handler avg %.2f ms max %.2f ms calls %lu\n",
-                      perf_us_sum / 1000.0f / perf_calls, perf_us_max / 1000.0f,
-                      (unsigned long)perf_calls);
-        perf_calls = 0;  perf_us_sum = 0;  perf_us_max = 0;
-        perf_last_ms = now;
+    // 9. perf-fix2: push dirty framebuffer bands straight to the panel.
+    //    Each band is a full-width strip, contiguous in the framebuffer,
+    //    so one pushColors() per band is a single SPI transaction.
+    static uint32_t perf_events = 0, perf_bands = 0, perf_us_sum = 0, perf_us_max = 0, perf_last_ms = 0;
+    {
+        uint8_t mask = g_pfd.takeDirtyMask();
+        if (mask) {
+            BusGuard bus_guard; // perf-fix2.1: keep Core 0 SD transfers out of the push
+            uint32_t push_t0 = micros();
+            uint8_t bands = 0;
+            for (uint8_t b = 0; b < 3; b++) {
+                if (!(mask & (1u << b))) continue;
+                uint16_t y0, y1;
+                g_pfd.bandRect(b, y0, y1);
+                g_pfd.swapBand(b);
+                instance.pushColors(0, y0, PFD_SCREEN_WIDTH, (uint16_t)(y1 - y0 + 1), g_pfd.bandData(b));
+                g_pfd.swapBand(b); // perf-fix2.1: swap BACK so the framebuffer
+                                   // always stays in normal byte order; without
+                                   // this, pixels not redrawn between pushes
+                                   // toggled colour every other push
+                                   // (yellow <-> purple heading box).
+                bands++;
+            }
+            uint32_t push_us = micros() - push_t0;
+            perf_events++;
+            perf_bands += bands;
+            perf_us_sum += push_us;
+            if (push_us > perf_us_max) perf_us_max = push_us;
+        }
+        if (perf_last_ms == 0) perf_last_ms = now;
+        if (now - perf_last_ms >= 5000 && perf_events > 0) {
+            Serial.printf("[PERF] push avg %.2f ms max %.2f ms events %lu bands %lu\n",
+                          perf_us_sum / 1000.0f / perf_events, perf_us_max / 1000.0f,
+                          (unsigned long)perf_events, (unsigned long)perf_bands);
+            perf_events = 0;  perf_bands = 0;  perf_us_sum = 0;  perf_us_max = 0;
+            perf_last_ms = now;
+        }
     }
+
     delay(2);
 }
 

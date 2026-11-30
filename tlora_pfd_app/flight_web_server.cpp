@@ -6,6 +6,7 @@
 #include "flight_web_server.h"
 #include <FS.h>
 #include <SD.h>
+#include "bus_lock.h"
 #include <LilyGoLib.h>
 
 FlightWebServer g_web_server;
@@ -717,6 +718,7 @@ void FlightWebServer::handleFileList() {
         return;
     }
 
+    BusGuard bus_guard; // perf-fix2.1
     File dir = SD.open(RECORDER_LOG_DIR);
     if (!dir || !dir.isDirectory()) {
         m_server->send(200, "application/json", "[]");
@@ -794,6 +796,8 @@ void FlightWebServer::handleDownload() {
         return;
     }
 
+    BusGuard bus_guard; // perf-fix2.1: held across streamFile (same task as pushes,
+                        // but keeps Core 0 writer/KML tasks off the bus meanwhile)
     File dl = SD.open(path, FILE_READ);
     if (!dl) {
         m_server->send(500, "text/plain", "Failed to open file for download");
@@ -821,6 +825,7 @@ void FlightWebServer::handleDelete() {
         return;
     }
 
+    BusGuard bus_guard; // perf-fix2.1
     String filesParam = m_server->arg("files");
     int deleted = 0;
     int start = 0;

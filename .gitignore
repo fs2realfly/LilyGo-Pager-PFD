@@ -27,3 +27,4 @@ Manual/raw_manual*.pdf
 *.sw?
 .DS_Store
 Thumbs.db
+*.ino.cpp

@@ -119,9 +119,7 @@ PFDEngine::~PFDEngine() {
 }
 
 bool PFDEngine::begin(lv_obj_t *parent) {
-    if (!parent) {
-        parent = lv_screen_active();
-    }
+    (void)parent; // perf-fix2: LVGL parent no longer needed
 
     size_t buf_size = PFD_SCREEN_WIDTH * PFD_SCREEN_HEIGHT * sizeof(uint16_t);
     // Allocate framebuffer in ESP32-S3 PSRAM
@@ -136,17 +134,18 @@ bool PFDEngine::begin(lv_obj_t *parent) {
 
     memset(m_framebuffer, 0, buf_size);
 
-    m_canvas = lv_canvas_create(parent);
-    lv_canvas_set_buffer(m_canvas, m_framebuffer, PFD_SCREEN_WIDTH, PFD_SCREEN_HEIGHT, LV_COLOR_FORMAT_RGB565);
-    lv_obj_align(m_canvas, LV_ALIGN_CENTER, 0, 0);
+    // perf-fix2: no LVGL canvas anymore. The framebuffer is pushed to
+    // the panel directly by the caller (takeDirtyMask()/bandData()).
+    (void)parent;
+    m_dirty_mask = 0x07; // first push: all bands
 
-    Serial.printf("[PFD] Canvas initialized (%dx%d, %d KB)\n", 
+    Serial.printf("[PFD] Framebuffer initialized, direct push (%dx%d, %d KB)\n", 
                   PFD_SCREEN_WIDTH, PFD_SCREEN_HEIGHT, (int)(buf_size / 1024));
     return true;
 }
 
 void PFDEngine::render(const FlightData &data) {
-    if (!m_framebuffer || !m_canvas) return;
+    if (!m_framebuffer) return;
 
     uint32_t t0_us = micros();
     uint32_t now_ms = millis();
@@ -237,10 +236,8 @@ void PFDEngine::render(const FlightData &data) {
         drawTopStatusBar(data);
         drawBottomInfoBar(data);
         m_last_bar_ms = now_ms;
-        lv_area_t top_area = {0, 0, PFD_SCREEN_WIDTH - 1, PFD_TOP_BAR_HEIGHT - 1};
-        lv_obj_invalidate_area(m_canvas, &top_area);
-        lv_area_t bot_area = {0, PFD_SCREEN_HEIGHT - 13, PFD_SCREEN_WIDTH - 1, PFD_SCREEN_HEIGHT - 1};
-        lv_obj_invalidate_area(m_canvas, &bot_area);
+        markDirty(BAND_TOP);
+        markDirty(BAND_BOT);
         uint32_t bars_us = micros() - t0_us;
         m_perf_frames++;
         m_perf_render_us_sum += bars_us;
@@ -285,15 +282,11 @@ void PFDEngine::render(const FlightData &data) {
     m_d_speed = m_f_speed;  m_d_alt = m_f_alt;  m_d_vsi = m_f_vsi;
     m_d_hdg = heading;      m_d_slip = data.accel_y;
 
-    // Invalidate canvas to trigger DMA flush to ST7796.
-    // perf-fix1.1: when the top bar was not redrawn, exclude its strip
-    // from the flush area; LVGL only pushes invalidated areas.
-    if (drew_top_bar) {
-        lv_obj_invalidate(m_canvas);
-    } else {
-        lv_area_t dyn_area = {0, PFD_TOP_BAR_HEIGHT, PFD_SCREEN_WIDTH - 1, PFD_SCREEN_HEIGHT - 1};
-        lv_obj_invalidate_area(m_canvas, &dyn_area);
-    }
+    // perf-fix2: mark dirty bands for the caller's direct push.
+    // The top band is only pushed when it was actually redrawn.
+    if (drew_top_bar) markDirty(BAND_TOP);
+    markDirty(BAND_MID);
+    markDirty(BAND_BOT);
 
     // ---- perf-fix1: frame timing stats (printed at top of render) ----
     uint32_t render_us = micros() - t0_us;
@@ -931,5 +924,51 @@ void PFDEngine::drawString(int x, int y, const char *str, uint16_t fg_color, uin
         drawChar(x, y, *str, fg_color, bg_color, size);
         x += 6 * size;
         str++;
+    }
+}
+
+// ============================================================================
+// perf-fix2: direct-push band interface (LVGL bypass)
+// ============================================================================
+
+uint8_t PFDEngine::takeDirtyMask()
+{
+    uint8_t m = m_dirty_mask;
+    m_dirty_mask = 0;
+    return m;
+}
+
+void PFDEngine::bandRect(uint8_t band, uint16_t &y0, uint16_t &y1) const
+{
+    switch (band) {
+    case BAND_TOP: y0 = 0;                      y1 = PFD_TOP_BAR_HEIGHT - 1;   break;
+    case BAND_BOT: y0 = PFD_SCREEN_HEIGHT - 26; y1 = PFD_SCREEN_HEIGHT - 1;    break;
+    default:       y0 = PFD_TOP_BAR_HEIGHT;     y1 = PFD_SCREEN_HEIGHT - 27;   break; // BAND_MID
+    }
+}
+
+uint16_t *PFDEngine::bandData(uint8_t band)
+{
+    uint16_t y0, y1;
+    bandRect(band, y0, y1);
+    return m_framebuffer + (size_t)y0 * PFD_SCREEN_WIDTH;
+}
+
+void PFDEngine::swapBand(uint8_t band)
+{
+    // The ST7796 expects RGB565 big-endian on the wire; the framebuffer
+    // holds little-endian uint16 values, so swap bytes in place right
+    // before pushing (same word trick as lv_draw_sw_rgb565_swap).
+    // Safe because every band is fully redrawn before its next push;
+    // text drawn over a previously swapped band is un-swapped by this
+    // same operation.
+    uint16_t y0, y1;
+    bandRect(band, y0, y1);
+    for (uint16_t y = y0; y <= y1; y++) {
+        uint32_t *row = (uint32_t *)(m_framebuffer + (size_t)y * PFD_SCREEN_WIDTH);
+        for (int x = 0; x < PFD_SCREEN_WIDTH / 2; x++) {
+            uint32_t v = row[x];
+            row[x] = ((v & 0x00FF00FFu) << 8) | ((v & 0xFF00FF00u) >> 8);
+        }
     }
 }

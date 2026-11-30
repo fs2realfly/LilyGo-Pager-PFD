@@ -4,6 +4,7 @@
  */
 
 #include "flight_logger.h"
+#include "bus_lock.h"
 #include <LilyGoLib.h>
 
 FlightLogger g_logger;
@@ -82,6 +83,7 @@ bool FlightLogger::startRecording() {
     }
 
     Serial.printf("[Logger] Creating log file: %s\n", m_filename);
+    BusGuard bus_guard;
     m_file = SD.open(m_filename, FILE_WRITE);
     if (!m_file) {
         Serial.println("[Logger] Error: Failed to create CSV file on SD card");
@@ -102,7 +104,7 @@ bool FlightLogger::startRecording() {
     g_flight.is_recording = true;
 
     Serial.println("[Logger] Flight Recording STARTED");
-    return true;
+    return true; // bus_guard released here
 }
 
 void FlightLogger::stopRecording() {
@@ -116,6 +118,7 @@ void FlightLogger::stopRecording() {
             Serial.println("[Logger] Warning: writer drain timed out");
         }
         if (m_file) {
+            BusGuard bus_guard;
             m_file.flush();
             m_file.close();
         }
@@ -200,15 +203,17 @@ void FlightLogger::writerTaskLoop() {
                      data.roll, data.pitch, data.heading_imu,
                      data.accel_x, data.accel_y, data.accel_z, data.g_load,
                      data.battery_volts);
-            m_file.println(row);
+            {
+                BusGuard bus_guard; // perf-fix2.1: one row write is one bus slot
+                m_file.println(row);
+                uint32_t now = millis();
+                if ((m_records_written % RECORDER_FLUSH_INTERVAL == 0) || (now - m_last_flush_ms > 5000)) {
+                    m_file.flush();
+                    m_last_flush_ms = now;
+                }
+            }
             m_records_written++;
             g_flight.log_count = m_records_written;
-
-            uint32_t now = millis();
-            if ((m_records_written % RECORDER_FLUSH_INTERVAL == 0) || (now - m_last_flush_ms > 5000)) {
-                m_file.flush();
-                m_last_flush_ms = now;
-            }
         }
         if (uxQueueMessagesWaiting(m_queue) == 0) {
             m_writer_busy = false;
@@ -227,9 +232,11 @@ bool FlightLogger::convertCsvToKml(const char *csv_path, const char *kml_path) {
         return false;
     }
 
+    BusGuard *kml_guard = new BusGuard(); // held for open + header, then per-line
     File csv = SD.open(csv_path, FILE_READ);
     if (!csv) {
         Serial.printf("[KML] Error: Failed to open CSV: %s\n", csv_path);
+        delete kml_guard;
         return false;
     }
 
@@ -237,6 +244,7 @@ bool FlightLogger::convertCsvToKml(const char *csv_path, const char *kml_path) {
     if (!kml) {
         Serial.printf("[KML] Error: Failed to create KML: %s\n", kml_path);
         csv.close();
+        delete kml_guard;
         return false;
     }
 
@@ -293,6 +301,8 @@ bool FlightLogger::convertCsvToKml(const char *csv_path, const char *kml_path) {
     kml.println(F("        <altitudeMode>absolute</altitudeMode>"));
     kml.println(F("        <coordinates>"));
 
+    delete kml_guard; kml_guard = nullptr; // header done; stream per-line below
+
     // Stream CSV coordinates
     char line[192];
     uint32_t line_num = 0;
@@ -307,7 +317,9 @@ bool FlightLogger::convertCsvToKml(const char *csv_path, const char *kml_path) {
     float  max_alt = -9999.0f;
     float  max_spd = 0.0f;
 
-    while (csv.available()) {
+    while (true) {
+        BusGuard line_guard; // perf-fix2.1: one CSV line + its KML point per bus slot
+        if (!csv.available()) break;
         int len = csv.readBytesUntil('\n', line, sizeof(line) - 1);
         if (len <= 0) continue;
         if (line[len - 1] == '\r') len--;
@@ -369,8 +381,12 @@ bool FlightLogger::convertCsvToKml(const char *csv_path, const char *kml_path) {
         }
     }
 
-    csv.close();
+    {
+        BusGuard bus_guard;
+        csv.close();
+    }
 
+    BusGuard *tail_guard = new BusGuard(); // footer writes + close
     kml.println(F("        </coordinates>"));
     kml.println(F("      </LineString>"));
     kml.println(F("    </Placemark>"));
@@ -408,6 +424,7 @@ bool FlightLogger::convertCsvToKml(const char *csv_path, const char *kml_path) {
     kml.flush();
     size_t kml_size = kml.size();
     kml.close();
+    delete tail_guard;
 
     Serial.printf("[KML] Conversion complete: %s (%lu track points, %u bytes)\n", 
                   kml_path, (unsigned long)valid_pts, (unsigned)kml_size);
