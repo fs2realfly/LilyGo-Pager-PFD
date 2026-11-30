@@ -114,20 +114,22 @@
 // ==========================================
 // Color Definitions (RGB565)
 // ==========================================
-#define PFD_COLOR_SKY            0x037B  // Garmin Deep Aviation Cyan Blue
-#define PFD_COLOR_GROUND         0x5204  // Aviation Earth Brown
+#define PFD_COLOR_SKY            0x3C7D  // ui-fix1: brighter azure (ref #3E8FE8)  // Garmin Deep Aviation Cyan Blue
+#define PFD_COLOR_GROUND         0x8B29  // ui-fix1: lighter earth brown (ref #8B6748)  // Aviation Earth Brown
 #define PFD_COLOR_HORIZON        0xFFFF  // Horizon Dividing Line
-#define PFD_COLOR_AIRCRAFT       0xFFE0  // Bright Yellow Miniature Aircraft
-#define PFD_COLOR_TAPE_BG        0x1082  // Very Dark Charcoal for Tape Background
-#define PFD_COLOR_TAPE_BORDER    0x4A69  // Slate Grey
+#define PFD_COLOR_AIRCRAFT       0xFE87  // ui-fix1: warm yellow (ref #FFD23F)  // Bright Yellow Miniature Aircraft
+#define PFD_COLOR_TAPE_BG        0x1A75  // ui-fix1: royal blue tapes (ref #1D4EAF), was dark charcoal
+#define PFD_COLOR_TAPE_BLUE_D    0x11AF  // ui-fix1: darker royal blue (ref #14377D), VSI strip
+#define PFD_COLOR_SLATE          0x9D99  // ui-fix1: light slate (ref #9FB3C8), secondary text  // Very Dark Charcoal for Tape Background
+#define PFD_COLOR_TAPE_BORDER    0x9D99  // ui-fix1: light slate  // Slate Grey
 #define PFD_COLOR_TEXT_WHITE     0xFFFF
-#define PFD_COLOR_TEXT_YELLOW    0xFFE0
-#define PFD_COLOR_TEXT_GREEN     0x07E0
+#define PFD_COLOR_TEXT_YELLOW    0xFE87
+#define PFD_COLOR_TEXT_GREEN     0x370C  // ui-fix1: value green (ref #35E065)
 #define PFD_COLOR_TEXT_RED       0xF800
 #define PFD_COLOR_TEXT_AMBER     0xFDA0
-#define PFD_COLOR_TEXT_CYAN      0x07FF  // Electric Aviation Cyan for Units & Annunciators
+#define PFD_COLOR_TEXT_CYAN      0x4EDD  // ui-fix1: label cyan (ref #4FD8E8)  // Electric Aviation Cyan for Units & Annunciators
 #define PFD_COLOR_ORANGE_RED     0xFAA0  // Vivid Aviation Orange-Red (#FF5500)
-#define PFD_COLOR_VSI_BAR        0x07E0
+#define PFD_COLOR_VSI_BAR        0x370C
 #define PFD_COLOR_SLIP_BALL      0xFFFF
 
 // ==========================================

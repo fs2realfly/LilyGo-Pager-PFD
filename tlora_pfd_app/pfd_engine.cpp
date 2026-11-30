@@ -271,12 +271,16 @@ void PFDEngine::render(const FlightData &data) {
     // 4. Draw Center Miniature Aircraft Symbol
     drawAircraftSymbol();
 
+    // 4b. Attitude info boxes (ui-fix1, 2.41 reference style)
+    drawAttitudeInfo((int)(heading + 0.5f) % 360, m_f_alt, PFD_ALT_UNIT);
+
     // 5. Draw Left Speed Tape (smoothed)
     drawSpeedTape(m_f_speed, PFD_SPEED_UNIT);
 
     // 6. Draw Right Altitude Tape & VSI (smoothed)
-    drawAltitudeTape(m_f_alt, PFD_ALT_UNIT);
+    // ui-fix1: VSI first so the altitude box's cyan pointer stays visible
     drawVSI(m_f_vsi);
+    drawAltitudeTape(m_f_alt, PFD_ALT_UNIT, m_f_vsi);
 
     // 7. Draw Bottom Compass Tape (smoothed heading)
     drawCompassTape(heading);
@@ -478,24 +482,56 @@ void PFDEngine::drawRollScale(float roll, float slip_accel_y) {
     fillRect(slip_cx - 3, slip_cy - 3, 6, 6, PFD_COLOR_SLIP_BALL);
 }
 
+void PFDEngine::drawAttitudeInfo(int heading, float altitude, int unit) {
+    // ui-fix1: black info boxes with cyan text at the attitude top corners,
+    // mirroring the 2.41 reference (HDG box left, ALT box right).
+    char buf[16];
+    int by = PFD_ATTITUDE_Y_MIN + 6;
+
+    snprintf(buf, sizeof(buf), "HDG %03d", heading);
+    int n = strlen(buf);
+    int text_w = (n > 0) ? ((n - 1) * 12 + 10) : 0;
+    int bw = text_w + 10;
+    int bx = PFD_ATTITUDE_X_MIN + 6;
+    fillRect(bx, by, bw, 22, 0x0000);
+    drawString(bx + 5, by + 4, buf, PFD_COLOR_TEXT_CYAN, 0x0000, 2);
+
+    if (unit == PFD_ALT_UNIT_FEET) {
+        snprintf(buf, sizeof(buf), "ALT %d", (int)(altitude + 0.5f));
+    } else {
+        snprintf(buf, sizeof(buf), "ALT %dM", (int)(altitude + 0.5f));
+    }
+    n = strlen(buf);
+    text_w = (n > 0) ? ((n - 1) * 12 + 10) : 0;
+    bw = text_w + 10;
+    bx = PFD_ATTITUDE_X_MAX - PFD_VSI_TAPE_WIDTH - 6 - bw;
+    fillRect(bx, by, bw, 22, 0x0000);
+    drawString(bx + 5, by + 4, buf, PFD_COLOR_TEXT_CYAN, 0x0000, 2);
+}
+
 void PFDEngine::drawSpeedTape(float speed, int unit) {
     int w = PFD_SPEED_TAPE_WIDTH;
     int y0 = PFD_ATTITUDE_Y_MIN;
     int h = PFD_ATTITUDE_HEIGHT;
     int cy = PFD_CENTER_Y;
 
-    // Background
+    // Background (ui-fix1: royal blue)
     fillRect(0, y0, w, h, PFD_COLOR_TAPE_BG);
     drawFastVLine(w - 1, y0, h, PFD_COLOR_TAPE_BORDER);
 
-    // Ticks every 10 and 5 units
+    // Header labels (ui-fix1): "GS" white + unit cyan in the top band
+    drawString(4, y0 + 4, "GS", PFD_COLOR_TEXT_WHITE, PFD_COLOR_TAPE_BG, 1);
+    drawString(22, y0 + 4, (unit == PFD_SPEED_UNIT_KNOTS) ? "KT" : "KMH",
+               PFD_COLOR_TEXT_CYAN, PFD_COLOR_TAPE_BG, 1);
+
+    // Ticks every 10 and 5 units (clipped below the header band)
     float scale = 3.0f; // 3 pixels per unit
     int start_val = ((int)(speed - 30) / 10) * 10;
     if (start_val < 0) start_val = 0;
 
     for (int v = start_val; v <= speed + 30; v += 5) {
         int ty = cy - (int)((v - speed) * scale);
-        if (ty < y0 || ty >= (y0 + h)) continue;
+        if (ty < y0 + 16 || ty >= (y0 + h)) continue;
 
         if (v % 10 == 0) {
             drawFastHLine(w - 14, ty, 13, PFD_COLOR_TEXT_WHITE);
@@ -508,97 +544,50 @@ void PFDEngine::drawSpeedTape(float speed, int unit) {
     }
 
     // ==========================================
-    // Center Speed Readout Window
-    // (+50% enlarged box & font size 3, Garmin G1000 chevron pointer badge)
+    // Center Speed Readout Window (ui-fix1, 2.41 reference style):
+    // black badge, white double border, green digits, cyan pointer
     // ==========================================
-    int spd_box_top = cy - 17;    // Height 34 px (+55% enlarged from 22 px)
-    int spd_box_h   = 34;
-    int spd_rect_w  = w + 4;      // 76 px wide (+10% wider rectangle)
-    int spd_tip_x   = w + 16;     // 88 px chevron pointer tip extending into attitude area
-
-    // 1. Solid pure-black badge (masking background tape ticks completely)
-    fillRect(0, spd_box_top, spd_rect_w, spd_box_h, 0x0000);
-    int dx = spd_tip_x - spd_rect_w;
-    for (int py = 0; py <= 17; py++) {
-        int tx = spd_tip_x - (py * dx) / 17;
-        int span = tx - spd_rect_w + 1;
-        if (span > 0) {
-            drawFastHLine(spd_rect_w, cy - py, span, 0x0000);
-            drawFastHLine(spd_rect_w, cy + py, span, 0x0000);
-        }
+    fillRect(0, cy - 17, w, 34, 0x0000);
+    drawRect(0, cy - 17, w, 34, PFD_COLOR_TEXT_WHITE);
+    drawRect(1, cy - 16, w - 2, 32, PFD_COLOR_TEXT_WHITE);
+    // Cyan pointer triangle on the right edge of the badge
+    for (int i = 0; i <= 12; i++) {
+        int t = 6 - abs(i - 6);
+        int len = 1 + (t * 7) / 6;
+        drawFastHLine(w, cy - 6 + i, len, PFD_COLOR_TEXT_CYAN);
     }
 
-    // 2. High-visibility bold 3-layer orange-red border (加粗橙红色立体外框)
-    // Layer 1 (Outer border)
-    drawFastHLine(0, spd_box_top, spd_rect_w, PFD_COLOR_ORANGE_RED);
-    drawFastHLine(0, spd_box_top + spd_box_h - 1, spd_rect_w, PFD_COLOR_ORANGE_RED);
-    drawLine(spd_rect_w - 1, spd_box_top, spd_tip_x, cy, PFD_COLOR_ORANGE_RED);
-    drawLine(spd_rect_w - 1, spd_box_top + spd_box_h - 1, spd_tip_x, cy, PFD_COLOR_ORANGE_RED);
-
-    // Layer 2 (1 pixel inset)
-    drawFastHLine(0, spd_box_top + 1, spd_rect_w - 1, PFD_COLOR_ORANGE_RED);
-    drawFastHLine(0, spd_box_top + spd_box_h - 2, spd_rect_w - 1, PFD_COLOR_ORANGE_RED);
-    drawLine(spd_rect_w - 2, spd_box_top + 1, spd_tip_x - 1, cy, PFD_COLOR_ORANGE_RED);
-    drawLine(spd_rect_w - 2, spd_box_top + spd_box_h - 2, spd_tip_x - 1, cy, PFD_COLOR_ORANGE_RED);
-
-    // Layer 3 (2 pixels inset, bold contour)
-    drawFastHLine(0, spd_box_top + 2, spd_rect_w - 2, PFD_COLOR_ORANGE_RED);
-    drawFastHLine(0, spd_box_top + spd_box_h - 3, spd_rect_w - 2, PFD_COLOR_ORANGE_RED);
-    drawLine(spd_rect_w - 3, spd_box_top + 2, spd_tip_x - 2, cy, PFD_COLOR_ORANGE_RED);
-    drawLine(spd_rect_w - 3, spd_box_top + spd_box_h - 3, spd_tip_x - 2, cy, PFD_COLOR_ORANGE_RED);
-
-    // Center white index pointer tick at chevron tip
-    drawFastHLine(spd_tip_x - 4, cy, 6, PFD_COLOR_TEXT_WHITE);
-
-    // 3. Current speed readout text (+50% enlarged size 3, bold orange-red font)
     char cur_spd[12];
     int spd_int = (int)(speed + 0.5f);
     if (spd_int < 0) spd_int = 0;
     snprintf(cur_spd, sizeof(cur_spd), "%d", spd_int);
     int num_chars = strlen(cur_spd);
-    // Size 3: 18 px advance, 15 px glyph width. Total width = (num_chars - 1)*18 + 15
+    // Size 3: 18 px advance, 15 px glyph width
     int text_w = (num_chars > 0) ? ((num_chars - 1) * 18 + 15) : 0;
-    int text_x = (spd_rect_w - text_w) / 2;
+    int text_x = (w - text_w) / 2;
     if (text_x < 4) text_x = 4;
     int text_y = cy - 10;
-
-    // Bold typography: 1px horizontal and vertical stroke offset overlays
-    drawString(text_x,     text_y,     cur_spd, PFD_COLOR_ORANGE_RED, 0x0000, 3);
-    drawString(text_x + 1, text_y,     cur_spd, PFD_COLOR_ORANGE_RED, 0,      3);
-    drawString(text_x,     text_y + 1, cur_spd, PFD_COLOR_ORANGE_RED, 0,      3);
-    drawString(text_x + 1, text_y + 1, cur_spd, PFD_COLOR_ORANGE_RED, 0,      3);
-
-    // Unit label at bottom of tape (+100% enlarged size 2 font, high-visibility cyan pill badge)
-    const char *unit_str = (unit == PFD_SPEED_UNIT_KNOTS) ? "KTS" : "KMH";
-    int ubox_w = 48;
-    int ubox_h = 20;
-    int ubox_x = (w - ubox_w) / 2; // 12 px (centered)
-    int ubox_y = y0 + h - 22;     // 174 px
-    // Solid deep black badge masking background ticks
-    fillRect(ubox_x, ubox_y, ubox_w, ubox_h, 0x0000);
-    // Double aviation cyan border for high-contrast visibility
-    drawRect(ubox_x, ubox_y, ubox_w, ubox_h, PFD_COLOR_TEXT_CYAN);
-    drawRect(ubox_x + 1, ubox_y + 1, ubox_w - 2, ubox_h - 2, PFD_COLOR_TEXT_CYAN);
-    // Draw font size 2 (+100% enlarged) in vibrant cyan
-    int unit_len = strlen(unit_str);
-    int utext_w = (unit_len > 0) ? ((unit_len - 1) * 12 + 10) : 0;
-    int utext_x = ubox_x + (ubox_w - utext_w) / 2;
-    int utext_y = ubox_y + (ubox_h - 14) / 2;
-    drawString(utext_x, utext_y, unit_str, PFD_COLOR_TEXT_CYAN, 0x0000, 2);
+    drawString(text_x,     text_y, cur_spd, PFD_COLOR_TEXT_GREEN, 0x0000, 3);
+    drawString(text_x + 1, text_y, cur_spd, PFD_COLOR_TEXT_GREEN, 0x0000, 3);
 }
 
-void PFDEngine::drawAltitudeTape(float altitude, int unit) {
+void PFDEngine::drawAltitudeTape(float altitude, int unit, float vsi_fpm) {
     int x0 = PFD_ATTITUDE_X_MAX;
     int w = PFD_ALT_TAPE_WIDTH;
     int y0 = PFD_ATTITUDE_Y_MIN;
     int h = PFD_ATTITUDE_HEIGHT;
     int cy = PFD_CENTER_Y;
 
-    // Background
+    // Background (ui-fix1: royal blue)
     fillRect(x0, y0, w, h, PFD_COLOR_TAPE_BG);
     drawFastVLine(x0, y0, h, PFD_COLOR_TAPE_BORDER);
 
-    // Ticks every 100 ft or 20 m
+    // Header labels (ui-fix1): "ALT" white + unit cyan in the top band
+    drawString(x0 + 4, y0 + 4, "ALT", PFD_COLOR_TEXT_WHITE, PFD_COLOR_TAPE_BG, 1);
+    drawString(x0 + 28, y0 + 4, (unit == PFD_ALT_UNIT_FEET) ? "FT" : "M",
+               PFD_COLOR_TEXT_CYAN, PFD_COLOR_TAPE_BG, 1);
+
+    // Ticks every 100 ft or 20 m (clipped below the header band)
     int step = (unit == PFD_ALT_UNIT_FEET) ? 100 : 20;
     float scale = (unit == PFD_ALT_UNIT_FEET) ? 0.35f : 1.5f;
 
@@ -607,7 +596,7 @@ void PFDEngine::drawAltitudeTape(float altitude, int unit) {
 
     for (int v = start_val; v <= altitude + (35.0f / scale); v += (step / 2)) {
         int ty = cy - (int)((v - altitude) * scale);
-        if (ty < y0 || ty >= (y0 + h)) continue;
+        if (ty < y0 + 16 || ty >= (y0 + h)) continue;
 
         if (v % step == 0) {
             drawFastHLine(x0, ty, 14, PFD_COLOR_TEXT_WHITE);
@@ -619,34 +608,42 @@ void PFDEngine::drawAltitudeTape(float altitude, int unit) {
         }
     }
 
-    // Center altitude readout window
-    fillRect(x0 + 2, cy - 11, w - 4, 22, 0x0000);
-    drawRect(x0 + 2, cy - 11, w - 4, 22, PFD_COLOR_TEXT_GREEN);
-    // Pointer chevron pointing to center
-    drawLine(x0 + 2, cy - 6, x0 - 4, cy, PFD_COLOR_TEXT_GREEN);
-    drawLine(x0 + 2, cy + 6, x0 - 4, cy, PFD_COLOR_TEXT_GREEN);
+    // ==========================================
+    // Center Altitude Readout Window (ui-fix1, 2.41 reference style):
+    // black badge, white double border, green digits + VSI line, cyan pointer
+    // ==========================================
+    fillRect(x0 + 2, cy - 17, w - 4, 34, 0x0000);
+    drawRect(x0 + 2, cy - 17, w - 4, 34, PFD_COLOR_TEXT_WHITE);
+    drawRect(x0 + 3, cy - 16, w - 6, 32, PFD_COLOR_TEXT_WHITE);
+    // Cyan pointer triangle on the left edge of the badge
+    for (int i = 0; i <= 12; i++) {
+        int t = 6 - abs(i - 6);
+        int len = 1 + (t * 7) / 6;
+        drawFastHLine(x0 + 2 - len, cy - 6 + i, len, PFD_COLOR_TEXT_CYAN);
+    }
 
     char cur_alt[12];
     snprintf(cur_alt, sizeof(cur_alt), "%4.0f", altitude);
-    drawString(x0 + 10, cy - 5, cur_alt, PFD_COLOR_TEXT_GREEN, 0x0000, 2);
+    int n = strlen(cur_alt);
+    int text_w = (n > 0) ? ((n - 1) * 12 + 10) : 0;
+    drawString(x0 + 2 + (w - 4 - text_w) / 2, cy - 14, cur_alt,
+               PFD_COLOR_TEXT_GREEN, 0x0000, 2);
 
-    // Unit label at bottom of tape (+100% enlarged size 2 font, high-visibility cyan pill badge)
-    const char *unit_str = (unit == PFD_ALT_UNIT_FEET) ? "FT" : "M";
-    int ubox_w = 48;
-    int ubox_h = 20;
-    int ubox_x = x0 + (w - ubox_w) / 2; // 420 px (centered)
-    int ubox_y = y0 + h - 22;          // 174 px
-    // Solid deep black badge masking background ticks
-    fillRect(ubox_x, ubox_y, ubox_w, ubox_h, 0x0000);
-    // Double aviation cyan border for high-contrast visibility
-    drawRect(ubox_x, ubox_y, ubox_w, ubox_h, PFD_COLOR_TEXT_CYAN);
-    drawRect(ubox_x + 1, ubox_y + 1, ubox_w - 2, ubox_h - 2, PFD_COLOR_TEXT_CYAN);
-    // Draw font size 2 (+100% enlarged) in vibrant cyan
-    int unit_len = strlen(unit_str);
-    int utext_w = (unit_len > 0) ? ((unit_len - 1) * 12 + 10) : 0;
-    int utext_x = ubox_x + (ubox_w - utext_w) / 2;
-    int utext_y = ubox_y + (ubox_h - 14) / 2;
-    drawString(utext_x, utext_y, unit_str, PFD_COLOR_TEXT_CYAN, 0x0000, 2);
+    // VSI numeric line inside the badge (ui-fix1)
+    char vsi_buf[12];
+    if (unit == PFD_ALT_UNIT_FEET) {
+        int vi = (int)(vsi_fpm + (vsi_fpm >= 0 ? 0.5f : -0.5f));
+        if (vi == 0) snprintf(vsi_buf, sizeof(vsi_buf), "0");
+        else snprintf(vsi_buf, sizeof(vsi_buf), "%+d", vi);
+    } else {
+        float vm = vsi_fpm * 0.00508f; // fpm -> m/s
+        if (vm > -0.05f && vm < 0.05f) snprintf(vsi_buf, sizeof(vsi_buf), "0.0");
+        else snprintf(vsi_buf, sizeof(vsi_buf), "%+.1f", vm);
+    }
+    int vn = strlen(vsi_buf);
+    int vtext_w = (vn > 0) ? ((vn - 1) * 6 + 5) : 0;
+    drawString(x0 + 2 + (w - 4 - vtext_w) / 2, cy + 5, vsi_buf,
+               PFD_COLOR_TEXT_GREEN, 0x0000, 1);
 }
 
 void PFDEngine::drawVSI(float vsi) {
@@ -656,7 +653,7 @@ void PFDEngine::drawVSI(float vsi) {
     int h = PFD_ATTITUDE_HEIGHT - 20;
     int cy = PFD_CENTER_Y;
 
-    fillRect(x, y0, PFD_VSI_TAPE_WIDTH, h, 0x0841); // Very dark translucent
+    fillRect(x, y0, PFD_VSI_TAPE_WIDTH, h, PFD_COLOR_TAPE_BLUE_D); // ui-fix1: dark royal blue
     drawRect(x, y0, PFD_VSI_TAPE_WIDTH, h, PFD_COLOR_TAPE_BORDER);
     drawFastHLine(x, cy, PFD_VSI_TAPE_WIDTH, PFD_COLOR_TEXT_WHITE); // Zero mark
 
@@ -739,13 +736,16 @@ void PFDEngine::drawCompassTape(float heading) {
     snprintf(hdg_box, sizeof(hdg_box), "%03d*", hdg_int);
 
     // Draw enlarged font (size 2: 12x14 px per char, 4 chars = 46 px visible width) centered inside box
-    drawString(cx - 23, box_y + 6, hdg_box, PFD_COLOR_TEXT_YELLOW, 0x0000, 2);
+    drawString(cx - 23, box_y + 6, hdg_box, PFD_COLOR_TEXT_GREEN, 0x0000, 2); // ui-fix1: green digits, yellow box stays
 }
 
 void PFDEngine::drawTopStatusBar(const FlightData &data) {
     int h = PFD_TOP_BAR_HEIGHT;
     fillRect(0, 0, PFD_SCREEN_WIDTH, h, 0x0000);
     drawFastHLine(0, h - 1, PFD_SCREEN_WIDTH, PFD_COLOR_TAPE_BORDER);
+    // ui-fix1: green segment separators (2.41 reference style)
+    drawFastVLine(168, 4, 14, PFD_COLOR_TEXT_GREEN);
+    drawFastVLine(318, 4, 14, PFD_COLOR_TEXT_GREEN);
 
     // Left: GNSS Status
     char gnss_buf[32];
@@ -777,7 +777,7 @@ void PFDEngine::drawTopStatusBar(const FlightData &data) {
         snprintf(time_buf, sizeof(time_buf), "+%02d:%02d:%02d RUN",
                  up_sec / 3600, (up_sec % 3600) / 60, up_sec % 60);
     }
-    drawString(195, 6, time_buf, PFD_COLOR_TEXT_WHITE, 0x0000, 1);
+    drawString(195, 6, time_buf, PFD_COLOR_TEXT_GREEN, 0x0000, 1); // ui-fix1: green clock
 
     // Right: SD Card Logger Status & Battery
     if (data.kml_converting) {
@@ -792,9 +792,13 @@ void PFDEngine::drawTopStatusBar(const FlightData &data) {
         drawString(335, 6, "[NO SD]", PFD_COLOR_TEXT_AMBER, 0x0000, 1);
     }
 
+    // ui-fix1: volts white, percent green (2.41 reference style)
     char bat_buf[16];
-    snprintf(bat_buf, sizeof(bat_buf), "%.2fV %d%%", data.battery_volts, data.battery_percent);
-    drawString(405, 6, bat_buf, data.is_charging ? PFD_COLOR_TEXT_GREEN : PFD_COLOR_TEXT_WHITE, 0x0000, 1);
+    snprintf(bat_buf, sizeof(bat_buf), "%.2fV ", data.battery_volts);
+    drawString(405, 6, bat_buf, PFD_COLOR_TEXT_WHITE, 0x0000, 1);
+    char pct_buf[8];
+    snprintf(pct_buf, sizeof(pct_buf), "%d%%", data.battery_percent);
+    drawString(405 + (int)strlen(bat_buf) * 6, 6, pct_buf, PFD_COLOR_TEXT_GREEN, 0x0000, 1);
 }
 
 void PFDEngine::drawBottomInfoBar(const FlightData &data) {
@@ -806,13 +810,13 @@ void PFDEngine::drawBottomInfoBar(const FlightData &data) {
     } else if (data.is_recording) {
         char rec_buf[32];
         snprintf(rec_buf, sizeof(rec_buf), "LOGS: %lu", (unsigned long)data.log_count);
-        drawString(6, PFD_SCREEN_HEIGHT - 12, rec_buf, PFD_COLOR_TEXT_WHITE, 0x0000, 1);
+        drawString(6, PFD_SCREEN_HEIGHT - 12, rec_buf, PFD_COLOR_SLATE, 0x0000, 1); // ui-fix1
     }
 
     // Current G-Load readout at bottom-right corner
     char g_buf[16];
     snprintf(g_buf, sizeof(g_buf), "G:%.2f", data.g_load);
-    uint16_t g_col = (data.g_load > 2.0f) ? PFD_COLOR_TEXT_AMBER : PFD_COLOR_TEXT_WHITE;
+    uint16_t g_col = (data.g_load > 2.0f) ? PFD_COLOR_TEXT_AMBER : PFD_COLOR_SLATE; // ui-fix1
     drawString(432, PFD_SCREEN_HEIGHT - 12, g_buf, g_col, 0x0000, 1);
 }
 

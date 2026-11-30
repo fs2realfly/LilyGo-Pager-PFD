@@ -79,7 +79,8 @@ private:
     void drawAircraftSymbol();
     void drawRollScale(float roll, float slip_accel_y);
     void drawSpeedTape(float speed, int unit);
-    void drawAltitudeTape(float altitude, int unit);
+    void drawAltitudeTape(float altitude, int unit, float vsi_fpm);
+    void drawAttitudeInfo(int heading, float altitude, int unit);
     void drawVSI(float vsi);
     void drawCompassTape(float heading);
     void drawTopStatusBar(const FlightData &data);
