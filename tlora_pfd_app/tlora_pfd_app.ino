@@ -199,7 +199,12 @@ void loop() {
     //    so one pushColors() per band is a single SPI transaction.
     static uint32_t perf_events = 0, perf_bands = 0, perf_us_sum = 0, perf_us_max = 0, perf_last_ms = 0;
     {
-        uint8_t mask = g_pfd.takeDirtyMask();
+        // perf-fix2.3: while KML conversion is running, freeze the
+        // display on the [KML...] frame. Pushing during conversion
+        // displaced slices of the image (shared SPI bus + SD traffic).
+        bool kml_hold = g_flight.kml_converting && g_logger.kmlSpawned();
+        uint8_t mask = kml_hold ? 0 : g_pfd.takeDirtyMask();
+        bool pushed_top = false;
         if (mask) {
             BusGuard bus_guard; // perf-fix2.1: keep Core 0 SD transfers out of the push
             uint32_t push_t0 = micros();
@@ -216,6 +221,7 @@ void loop() {
                     if (px) instance.pushColors(0, y, PFD_SCREEN_WIDTH, h, px);
                 }
                 bands++;
+                if (mask & (1u << PFDEngine::BAND_TOP)) pushed_top = true;
             }
             uint32_t push_us = micros() - push_t0;
             perf_events++;
@@ -230,6 +236,11 @@ void loop() {
                           (unsigned long)perf_events, (unsigned long)perf_bands);
             perf_events = 0;  perf_bands = 0;  perf_us_sum = 0;  perf_us_max = 0;
             perf_last_ms = now;
+        }
+        // perf-fix2.3: the [KML...] frame is on screen now; start the
+        // conversion (pushes are held from the next iteration on).
+        if (pushed_top && g_flight.kml_converting && !g_logger.kmlSpawned()) {
+            g_logger.beginKmlConversion();
         }
     }
 

@@ -127,6 +127,9 @@ void FlightLogger::stopRecording() {
 
         // perf-fix1: KML conversion in a background Core 0 task; the UI
         // shows [KML...] until it finishes, then returns to [SD RDY].
+        // perf-fix2.3: only *request* the conversion here. The main loop
+        // starts it via beginKmlConversion() once the [KML...] frame is
+        // on screen, and freezes pushes while it runs (see .ino).
         if (m_records_written > 0 && strlen(m_filename) > 4) {
             char kml_filename[64];
             strncpy(kml_filename, m_filename, sizeof(kml_filename) - 1);
@@ -137,25 +140,41 @@ void FlightLogger::stopRecording() {
             } else {
                 strncat(kml_filename, ".kml", sizeof(kml_filename) - strlen(kml_filename) - 1);
             }
-            KmlJob *job = new KmlJob();
-            job->self = this;
-            strncpy(job->csv, m_filename, sizeof(job->csv) - 1);
-            job->csv[sizeof(job->csv) - 1] = '\0';
-            strncpy(job->kml, kml_filename, sizeof(job->kml) - 1);
-            job->kml[sizeof(job->kml) - 1] = '\0';
+            strncpy(m_pending_csv, m_filename, sizeof(m_pending_csv) - 1);
+            m_pending_csv[sizeof(m_pending_csv) - 1] = '\0';
+            strncpy(m_pending_kml, kml_filename, sizeof(m_pending_kml) - 1);
+            m_pending_kml[sizeof(m_pending_kml) - 1] = '\0';
+            m_kml_pending = true;
+            m_kml_spawned = false;
             m_kml_busy = true;
             g_flight.kml_converting = true;
-            Serial.printf("[Logger] Converting CSV to KML in background: %s -> %s\n", job->csv, job->kml);
-            BaseType_t ok = xTaskCreatePinnedToCore(kmlTaskTrampoline, "kml_conv", 8192,
-                                                    job, 3, NULL, 0);
-            if (ok != pdPASS) {
-                // Fallback: convert synchronously rather than lose the KML.
-                convertCsvToKml(job->csv, job->kml);
-                m_kml_busy = false;
-                g_flight.kml_converting = false;
-                delete job;
-            }
+            Serial.printf("[Logger] KML conversion requested: %s -> %s\n", m_pending_csv, m_pending_kml);
         }
+    }
+}
+
+void FlightLogger::beginKmlConversion() {
+    if (!m_kml_pending) return;
+    m_kml_pending = false;
+    m_kml_spawned = true;
+
+    KmlJob *job = new KmlJob();
+    job->self = this;
+    strncpy(job->csv, m_pending_csv, sizeof(job->csv) - 1);
+    job->csv[sizeof(job->csv) - 1] = '\0';
+    strncpy(job->kml, m_pending_kml, sizeof(job->kml) - 1);
+    job->kml[sizeof(job->kml) - 1] = '\0';
+    Serial.printf("[Logger] Converting CSV to KML in background: %s -> %s\n", job->csv, job->kml);
+    BaseType_t ok = xTaskCreatePinnedToCore(kmlTaskTrampoline, "kml_conv", 8192,
+                                            job, 3, NULL, 0);
+    if (ok != pdPASS) {
+        // Fallback: convert synchronously rather than lose the KML.
+        // Runs on the caller's task, so no push can interleave anyway.
+        convertCsvToKml(job->csv, job->kml);
+        m_kml_busy = false;
+        m_kml_spawned = false;
+        g_flight.kml_converting = false;
+        delete job;
     }
 }
 
@@ -177,6 +196,7 @@ void FlightLogger::kmlTaskTrampoline(void *arg) {
     KmlJob *job = static_cast<KmlJob *>(arg);
     job->self->convertCsvToKml(job->csv, job->kml);
     job->self->m_kml_busy = false;
+    job->self->m_kml_spawned = false;
     g_flight.kml_converting = false;
     delete job;
     vTaskDelete(NULL);

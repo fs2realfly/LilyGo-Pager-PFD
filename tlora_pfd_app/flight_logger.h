@@ -70,6 +70,14 @@ public:
      */
     bool convertCsvToKml(const char *csv_path, const char *kml_path);
 
+    // perf-fix2.3: KML display-freeze handshake. stopRecording() only
+    // *requests* conversion; the main loop calls beginKmlConversion()
+    // after the [KML...] frame has actually been pushed, and holds all
+    // further pushes while kmlSpawned() is true. (Pushing during KML
+    // conversion displaced slices of the image on the shared SPI bus.)
+    void beginKmlConversion();
+    bool kmlSpawned() const { return m_kml_spawned; }
+
     /**
      * @brief Get count of logged records
      */
@@ -92,6 +100,12 @@ private:
         FlightData data;
         uint32_t   now_ms;
     };
+    // perf-fix2.3: pending KML conversion request (set by stopRecording)
+    bool m_kml_pending = false;
+    bool m_kml_spawned = false;
+    char m_pending_csv[64] = {0};
+    char m_pending_kml[64] = {0};
+
     struct KmlJob {
         FlightLogger *self;
         char csv[64];
